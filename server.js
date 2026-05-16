@@ -20,6 +20,8 @@ mongoose.connect(mongoURI)
     console.error("Erreur de connexion à MongoDB:", err);
 });
 
+// ============ SCHEMAS ============
+
 const ChauffeurSchema = new mongoose.Schema({
     nom: { type: String, required: true },
     prenom: { type: String, required: true },
@@ -79,11 +81,35 @@ const RevenuSchema = new mongoose.Schema({
 
 const Revenu = mongoose.model('revenus', RevenuSchema);
 
+// ============ ROUTE DE TEST ============
+
+// GET health check
+app.get("/", async (req, res) => {
+    res.json({ 
+        message: "API VTC Manager is running",
+        timestamp: new Date(),
+        mongoConnected: mongoose.connection.readyState === 1
+    });
+});
+
 // GET tous les chauffeurs
 app.get("/chauffeurs", async (req, res) => {
     try {
         const chauffeurs = await Chauffeur.find().select('-password');
         res.json(chauffeurs);
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
+// GET un chauffeur/utilisateur par ID
+app.get("/chauffeurs/:id", async (req, res) => {
+    try {
+        const chauffeur = await Chauffeur.findById(req.params.id).select('-password');
+        if (!chauffeur) {
+            return res.status(404).json({ message: "Utilisateur non trouvé" });
+        }
+        res.json(chauffeur);
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
@@ -107,7 +133,67 @@ app.post("/chauffeurs", async (req, res) => {
     }
 });
 
-// POST login
+// ============ UTILISATEURS (Alternative pour les clients) ============
+
+// GET tous les utilisateurs
+app.get("/users", async (req, res) => {
+    try {
+        const users = await Chauffeur.find().select('-password');
+        res.json(users);
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
+// GET un utilisateur par ID
+app.get("/users/:id", async (req, res) => {
+    try {
+        const user = await Chauffeur.findById(req.params.id).select('-password');
+        if (!user) {
+            return res.status(404).json({ message: "Utilisateur non trouvé" });
+        }
+        res.json(user);
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
+// PUT mettre à jour un utilisateur
+app.put("/users/:id", async (req, res) => {
+    try {
+        const { password, ...updateData } = req.body;
+        
+        // Si le mot de passe est fourni et non vide, le hasher
+        if (password && password.trim()) {
+            updateData.password = await bcrypt.hash(password, 10);
+        }
+        
+        const user = await Chauffeur.findByIdAndUpdate(
+            req.params.id,
+            updateData,
+            { new: true }
+        ).select('-password');
+        
+        if (!user) {
+            return res.status(404).json({ message: "Utilisateur non trouvé" });
+        }
+        res.json(user);
+    } catch (error) {
+        res.status(400).json({ message: error.message });
+    }
+});
+
+// DELETE supprimer un utilisateur
+app.delete("/users/:id", async (req, res) => {
+    try {
+        await Chauffeur.findByIdAndDelete(req.params.id);
+        res.json({ message: "Utilisateur supprimé" });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
+// POST login (endpoint original avec majuscule - garder pour rétrocompatibilité)
 app.post("/Login", async (req, res) => {
     try {
         const { email, password } = req.body;
@@ -133,11 +219,18 @@ app.post("/Login", async (req, res) => {
 app.put("/chauffeurs/:id", async (req, res) => {
     try {
         const { password, ...updateData } = req.body;
+        
+        // Si le mot de passe est fourni et non vide, le hasher
+        if (password && password.trim()) {
+            updateData.password = await bcrypt.hash(password, 10);
+        }
+        
         const chauffeur = await Chauffeur.findByIdAndUpdate(
             req.params.id,
             updateData,
             { new: true }
         ).select('-password');
+        
         if (!chauffeur) {
             return res.status(404).json({ message: "Chauffeur non trouvé" });
         }
@@ -157,8 +250,6 @@ app.delete("/chauffeurs/:id", async (req, res) => {
     }
 });
 
-// ============ COURSES (Trips) ============
-
 // GET toutes les courses (avec populate chauffeur)
 app.get("/courses", async (req, res) => {
     try {
@@ -166,6 +257,20 @@ app.get("/courses", async (req, res) => {
             .populate('chauffeurId', 'nom prenom vehicule')
             .sort({ date: -1 });
         res.json(courses);
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
+// GET une course par ID
+app.get("/courses/:id", async (req, res) => {
+    try {
+        const course = await Course.findById(req.params.id)
+            .populate('chauffeurId', 'nom prenom vehicule');
+        if (!course) {
+            return res.status(404).json({ message: "Course non trouvée" });
+        }
+        res.json(course);
     } catch (error) {
         res.status(500).json({ message: error.message });
     }
@@ -227,6 +332,23 @@ app.post("/courses", async (req, res) => {
         const course = new Course(req.body);
         await course.save();
         res.status(201).json(course);
+    } catch (error) {
+        res.status(400).json({ message: error.message });
+    }
+});
+
+// PUT mettre à jour une course
+app.put("/courses/:id", async (req, res) => {
+    try {
+        const course = await Course.findByIdAndUpdate(
+            req.params.id,
+            req.body,
+            { new: true }
+        ).populate('chauffeurId', 'nom prenom vehicule');
+        if (!course) {
+            return res.status(404).json({ message: "Course non trouvée" });
+        }
+        res.json(course);
     } catch (error) {
         res.status(400).json({ message: error.message });
     }
@@ -313,6 +435,21 @@ app.get("/reservations/client/:id", async (req, res) => {
     }
 });
 
+// GET une réservation par ID (doit être après les routes spécifiques)
+app.get("/reservations/:id", async (req, res) => {
+    try {
+        const reservation = await Reservation.findById(req.params.id)
+            .populate('clientId', 'nom prenom email telephone')
+            .populate('chauffeurId', 'nom prenom vehicule categorie');
+        if (!reservation) {
+            return res.status(404).json({ message: "Réservation non trouvée" });
+        }
+        res.json(reservation);
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
 // POST créer une réservation
 app.post("/reservations", async (req, res) => {
     try {
@@ -372,6 +509,79 @@ app.get("/chauffeurs/disponibles/:categorie", async (req, res) => {
         res.json(chauffeurs);
     } catch (error) {
         res.status(500).json({ message: error.message });
+    }
+});
+
+// ============ CATEGORIE SERVICES ============
+
+// Catégories disponibles
+const categories = [
+    { _id: '1', code: 'eco', libelle: 'Eco', description: 'Véhicule économique - 3 passagers', passagers: 3, prixBase: 15, prixKm: 1.2 },
+    { _id: '2', code: 'confort', libelle: 'Confort', description: 'Véhicule confortable - 4 passagers', passagers: 4, prixBase: 25, prixKm: 1.8 },
+    { _id: '3', code: 'van', libelle: 'Van', description: 'Van spacieux - 6-7 passagers', passagers: 7, prixBase: 40, prixKm: 2.5 }
+];
+
+// GET toutes les catégories
+app.get("/categories", async (req, res) => {
+    try {
+        res.json(categories);
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
+// GET une catégorie par code
+app.get("/categories/:code", async (req, res) => {
+    try {
+        const categorie = categories.find(c => c.code === req.params.code);
+        if (!categorie) {
+            return res.status(404).json({ message: "Catégorie non trouvée" });
+        }
+        res.json(categorie);
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
+// ============ AUTHENTIFICATION ============
+
+// POST login (endpoint standard)
+app.post("/auth/login", async (req, res) => {
+    try {
+        const { email, password } = req.body;
+        const chauffeur = await Chauffeur.findOne({ email });
+        if (!chauffeur) {
+            return res.status(401).json({ error: "Email inconnu" });
+        }
+        if (chauffeur.password) {
+            const valid = await bcrypt.compare(password, chauffeur.password);
+            if (!valid) {
+                return res.status(401).json({ error: "Mot de passe incorrect" });
+            }
+        }
+        const data = chauffeur.toObject();
+        delete data.password;
+        res.json({ token: "session-active", chauffeur: data, user: data });
+    } catch (error) {
+        res.status(500).json({ message: error.message });
+    }
+});
+
+// POST signup (endpoint standard)
+app.post("/auth/signup", async (req, res) => {
+    try {
+        const { password, ...rest } = req.body;
+        const data = { ...rest };
+        if (password) {
+            data.password = await bcrypt.hash(password, 10);
+        }
+        const chauffeur = new Chauffeur(data);
+        await chauffeur.save();
+        const result = chauffeur.toObject();
+        delete result.password;
+        res.status(201).json({ token: "session-active", chauffeur: result, user: result });
+    } catch (error) {
+        res.status(400).json({ message: error.message });
     }
 });
 
